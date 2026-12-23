@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ShopBuddy</title>
-
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#f3f6f6;color:#12333a}
 h1{padding:2rem}[hidden]{display:none!important}
@@ -18,15 +17,32 @@ header{background:#12333a;color:#fff;padding:14px;display:flex;justify-content:s
 #chips{display:flex;gap:6px;overflow-x:auto;padding:8px;flex-shrink:0}#chips button{white-space:nowrap;background:#eef2f2}
 footer{display:flex;gap:8px;padding:8px}input{flex:1;min-width:0;font-size:16px;padding:8px}
 @media(max-width:480px){#chat{inset:0;width:100%;height:100dvh;max-height:none;border-radius:0}}
- #store{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:16px;padding:1rem 2rem 90px}
+#store{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:16px;padding:1rem 2rem 90px}
 .item{background:#fff;border-radius:14px;padding:16px;text-align:center;box-shadow:0 4px 14px #0001}
-.item div{font-size:3.5rem}
-.item h3{font-size:1rem;margin:8px 0}
+.item div{font-size:3.5rem}.item h3{font-size:1rem;margin:8px 0}
 #chat{z-index:2}
+.bar{display:flex;flex-wrap:wrap;gap:10px;padding:0 2rem}
+.bar input,.bar select{font-size:16px;padding:10px;border:1px solid #cbd8da;border-radius:10px}
+.bar input{flex:1;min-width:200px}
+.banner{margin:0 2rem 16px;padding:32px;min-height:150px;border-radius:18px;color:#fff;transition:background .5s}
+.banner h2{margin:0 0 8px;font-size:1.8rem}.banner p{margin:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:0 2rem 16px}
+.tiles button{background:#fff;padding:18px;font-weight:600;box-shadow:0 4px 14px #0001}
 </style></head>
 <body>
-  
-<h1>Online store</h1>
+<h1>ShopBuddy store</h1>
+<p style="padding:0 2rem"><a href="/admin" target="_blank">Open admin dashboard</a></p>
+<div class="banner" id="hero"></div>
+<div class="tiles">
+  <button data-cat="electronics">🎧 Electronics</button><button data-cat="apparel">👕 Apparel</button>
+  <button data-cat="accessories">🎒 Accessories</button><button data-cat="home">🏠 Home</button>
+  <button data-cat="sports">⚽ Sports</button>
+</div>
+<div class="bar">
+  <input id="search" type="search" placeholder="Search products">
+  <select id="category"><option value="">All categories</option><option>electronics</option><option>apparel</option><option>accessories</option><option>home</option><option>sports</option></select>
+  <select id="sort"><option value="">Featured</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select>
+</div>
 <main id="store"></main>
 <button id="open">Chat with us</button>
 <div id="chat" hidden>
@@ -85,19 +101,50 @@ $('send').onclick = () => send($('text').value);
 $('text').onkeydown = e => { if (e.key === 'Enter') send(e.target.value); };
 $('chips').onclick = e => { if (e.target.tagName === 'BUTTON') send(e.target.textContent); };
 add('Hi! Ask me about products, orders or returns.');
-[[1,'🎧','Wireless Earbuds',59],[2,'⌚','Smart Watch',129],[3,'🔋','Power Bank',35],[4,'🧥','Cotton Hoodie',48],
- [5,'👟','Running Shoes',89],[6,'👕','Classic Tee',19],[7,'🎒','Laptop Backpack',65],[8,'🍶','Steel Bottle',24]]
-.forEach(([id, icon, name, price]) => {
-  const card = document.createElement('div');
-  card.className = 'item';
-  card.innerHTML = `<div>${icon}</div><h3>${name}</h3><p>$${price}</p><button>Add to Cart</button>`;
-  card.querySelector('button').onclick = async () => {
-    try {
-      await post('/api/cart', {id});
-      $('count').textContent = ++count;
-    } catch { alert('Could not add the item. Is app.py running?'); }
-  };
-  $('store').append(card);
+
+// Store showcase with search, category filter and sorting
+const ICONS = ['🎧','⌚','🔋','🧥','👟','👕','🎒','🍶','🔊','🖱️','⌨️','💡','🔌','🧥','👖','🧢','🧣','🧦','👛','📱','🧘','☂️','☕','📓','🫖','🍳','⏰','🛋️','🕯️','🛏️','🏏','⚽','🏸','🏋️','🪢','📷','🎮','👔','👟','👜'];
+let items = [];
+function render() {
+  const q = $('search').value.trim().toLowerCase(), cat = $('category').value, sort = $('sort').value;
+  const list = items.filter(p => (!cat || p.category === cat) && `${p.name} ${p.category} ${p.tags}`.toLowerCase().includes(q));
+  if (sort) list.sort((a, b) => sort === 'low' ? a.price - b.price : b.price - a.price);
+  $('store').textContent = list.length ? '' : 'No products match your search.';
+  list.forEach(p => {
+    const card = document.createElement('div');
+    card.className = 'item';
+    card.innerHTML = `<div>${ICONS[p.id - 1] || '🛍️'}</div><h3>${p.name}</h3><p>$${p.price}</p><button>Add to Cart</button>`;
+    card.querySelector('button').onclick = async e => {
+      try {
+        await post('/api/cart', {id: p.id});
+        $('count').textContent = ++count;
+        e.target.textContent = 'Added';
+        setTimeout(() => e.target.textContent = 'Add to Cart', 1000);
+      } catch { e.target.textContent = 'Try again'; }
+    };
+    $('store').append(card);
+  });
+}
+// Rotating banner and category tiles
+const BANNERS = [['🚚 Free shipping over $50', 'Delivered in 3-5 business days.', '#12333a'],
+  ['↩️ 30-day easy returns', 'Full refund on unused items.', '#4b2e83'],
+  ['🏠 New: Home and Sports', 'Fresh picks for your room and your workout.', '#9a3b1f']];
+let slide = 0;
+function showBanner() {
+  const [title, text, color] = BANNERS[slide++ % BANNERS.length];
+  $('hero').innerHTML = `<h2>${title}</h2><p>${text}</p>`;
+  $('hero').style.background = color;
+}
+showBanner();
+setInterval(showBanner, 4000);
+document.querySelectorAll('.tiles button').forEach(b => b.onclick = () => {
+  $('category').value = b.dataset.cat;
+  $('search').value = '';
+  render();
 });
+$('search').oninput = $('category').onchange = $('sort').onchange = render;
+fetch('/api/products').then(r => { if (!r.ok) throw new Error(); return r.json(); })
+  .then(data => { items = data; render(); })
+  .catch(() => $('store').textContent = 'Could not load products. Check that app.py is running.');
 </script>
 </body></html>
