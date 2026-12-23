@@ -1,6 +1,6 @@
-"""AI chatbot for eCommerce. Run: python app.py"""
 import re
 import sqlite3
+from difflib import get_close_matches
 from datetime import date, datetime, timedelta
 
 from flask import Flask, g, jsonify, redirect, request, send_file
@@ -11,7 +11,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 
 app = Flask(__name__)
-DB, ADMIN_PASSWORD = "shop.db", "admin787"  # change the password before any real use
+DB, ADMIN_PASSWORD = "shop.db", "admin123"  # change the password before any real use
 stemmer = PorterStemmer()
 
 PRODUCTS = [
@@ -23,6 +23,22 @@ PRODUCTS = [
     (6, "Classic Tee", 19, "apparel", "shirt tshirt clothes"),
     (7, "Laptop Backpack", 65, "accessories", "bag travel"),
     (8, "Steel Bottle", 24, "accessories", "water flask gym"),
+    (9, "Bluetooth Speaker", 45, "electronics", "audio music portable"),
+    (10, "Wireless Mouse", 18, "electronics", "computer laptop"),
+    (11, "Mechanical Keyboard", 72, "electronics", "computer typing gaming"),
+    (12, "Desk Lamp", 28, "electronics", "light study"),
+    (13, "Charging Cable", 9, "electronics", "usb charger phone"),
+    (14, "Denim Jacket", 75, "apparel", "clothes winter"),
+    (15, "Jogger Pants", 34, "apparel", "trousers clothes gym"),
+    (16, "Baseball Cap", 15, "apparel", "hat summer"),
+    (17, "Wool Scarf", 22, "apparel", "muffler winter"),
+    (18, "Cotton Socks", 8, "apparel", "footwear clothes"),
+    (19, "Leather Wallet", 30, "accessories", "purse money"),
+    (20, "Phone Case", 12, "accessories", "mobile cover"),
+    (21, "Yoga Mat", 26, "accessories", "fitness gym exercise"),
+    (22, "Travel Umbrella", 16, "accessories", "rain monsoon"),
+    (23, "Coffee Mug", 11, "accessories", "cup tea"),
+    (24, "Notebook Set", 10, "accessories", "diary stationery study"),
 ]
 FAQS = [
     ("return refund exchange", "Return unused items within 30 days for a full refund."),
@@ -48,6 +64,7 @@ model = make_pipeline(TfidfVectorizer(ngram_range=(1, 2)), LogisticRegression(C=
 
 NEGATIVE = {stemmer.stem(w) for w in
             "angry bad terrible worst broken damaged late delayed wrong useless hate frustrated urgent disappointed cheated".split()}
+carts, last = {}, {}  # per session: cart items, last search results
 history = {}  # session id -> categories the shopper viewed or bought
 
 
@@ -84,19 +101,40 @@ def as_products(rows):
     return [{"id": r[0], "name": r[1], "price": r[2]} for r in rows]
 
 
-def respond(text, sid):
+def correct(text, rows):
+    """Fix small spelling mistakes using words the bot already knows."""
+    faq_words = " ".join(k for (k,) in db().execute("SELECT keywords FROM faqs"))
+    known = set(wordpunct_tokenize(" ".join(
+        [r[1] + " " + r[3] + " " + r[4] for r in rows] + X + [faq_words,
+         "cart view check show cheap cheaper cheapest expensive under below over above track order return"]).lower()))
+
+    def fix(match):
+        word = match.group()
+        close = [] if word in known else get_close_matches(word, known, n=1, cutoff=0.8)
+        return close[0] if close else word
+
+    return re.sub(r"[a-z]{4,}", fix, text.lower())
+
+
+def respond(original, sid):
+    rows = db().execute("SELECT * FROM products").fetchall()
+    text = correct(original, rows)
     words = stems(text)
-    probs = model.predict_proba([text.lower()])[0]
+    probs = model.predict_proba([text])[0]
     confidence = float(probs.max())
     intent = model.classes_[probs.argmax()]
     negative = bool(words & NEGATIVE)
 
-    # Entity recognition: order ID, price limit, category, product words
-    order = re.search(r"(?:order|track)\D{0,12}?(\d{3,})|#(\d{3,})", text.lower())
-    limit = re.search(r"(?:under|below|less than)\s*\$?(\d+)", text.lower())
-    rows = db().execute("SELECT * FROM products").fetchall()
+    # Entity recognition: order ID, price limits, category, product words
+    order = re.search(r"(?:order|track)\D{0,12}?(\d{3,})|#(\d{3,})", text)
+    under = re.search(r"(?:under|below|less than)\s*\$?(\d+)", text)
+    over = re.search(r"(?:over|above|more than)\s*\$?(\d+)", text)
     category = next((r[3] for r in rows if stemmer.stem(r[3]) in words), None)
-    named = [r for r in rows if words & stems(r[1] + " " + r[4])]
+    scores = {r[0]: len(words & stems(r[1] + " " + r[4])) for r in rows}
+    top = max(scores.values(), default=0)
+    named = [r for r in rows if top and scores[r[0]] == top]  # best matches only
+    price_sort = re.search(r"cheap|budget|low price|expensive|costl", text)
+    show_all = re.search(r"all products|show products|show catalog", text)
     faq = next((a for k, a in db().execute("SELECT keywords, answer FROM faqs") if words & stems(k)), None)
 
     reply, products, escalate = "", [], False
@@ -109,21 +147,36 @@ def respond(text, sid):
             reply = f"Order #{number}: {row[0]}. Expected {eta}."
         else:
             reply = f"I couldn't find order #{number}. Please check the number."
+    elif re.search(r"\b(view|show|my|check)\b.*\bcart\b|^cart$", text):
+        intent, confidence = "cart", 1.0
+        items = [r for i in carts.get(sid, []) for r in rows if r[0] == i]
+        reply = (f"Your cart has {len(items)} item(s): {', '.join(r[1] for r in items)}. "
+                 f"Total ${sum(r[2] for r in items)}.") if items else "Your cart is empty."
     elif intent == "human":
         escalate = True
     elif faq:
         intent, confidence, reply = "faq", 1.0, faq
-    elif (named or category or limit) and intent != "complaint":
+    elif (named or category or under or over or price_sort or show_all) and intent != "complaint":
         intent, confidence = "search", 1.0
-        found = named or rows
-        found = [r for r in found if (not category or r[3] == category)
-                 and (not limit or r[2] <= int(limit.group(1)))]
-        products = as_products(found)
-        reply = "Here is what I found:" if found else "Nothing matches that. Try another budget."
+        pool = named or rows
+        if price_sort and not (named or category or show_all):
+            pool = [r for r in rows if r[0] in last.get(sid, [])] or rows  # follow-up question
+        found = [r for r in pool if (not category or r[3] == category)
+                 and (not under or r[2] <= int(under.group(1)))
+                 and (not over or r[2] >= int(over.group(1)))]
         if found:
+            last[sid] = [r[0] for r in found]
             history.setdefault(sid, []).append(found[0][3])
-    elif confidence < 0.25:
+        if price_sort:
+            found = sorted(found, key=lambda r: r[2], reverse=bool(re.search("expensive|costl", text)))[:3]
+        reply = "Here is what I found:" if found else "Nothing matches that. Try another budget."
+        if len(found) > 6:
+            reply = f"Showing 6 of {len(found)} items. Add a category or budget to narrow them:"
+        products = as_products(found[:6])
+    elif confidence < 0.25 or (intent in ("greeting", "thanks") and not re.search(
+            r"\b(hi|hello|hey|good (morning|evening)|thanks?|bye|goodbye)\b", text)):
         intent, escalate = "unknown", True
+        reply = "I'm not sure I understood."
     elif intent in ("search", "recommend"):
         seen = history.get(sid)
         picks = [r for r in rows if not seen or r[3] == seen[-1]][:3]
@@ -141,7 +194,7 @@ def respond(text, sid):
         reply += " I've flagged this chat for a support agent."
 
     db().execute("INSERT INTO logs VALUES(?,?,?,?,?,?)",
-                 (datetime.now().strftime("%d %b %H:%M"), text, intent, round(confidence, 2),
+                 (datetime.now().strftime("%d %b %H:%M"), original, intent, round(confidence, 2),
                   "negative" if negative else "neutral", int(escalate)))
     db().commit()
     return {"reply": reply.strip(), "products": products, "intent": intent}
@@ -150,6 +203,12 @@ def respond(text, sid):
 @app.get("/")
 def home():
     return send_file("chat.html")
+
+
+@app.get("/api/products")
+def product_list():
+    rows = db().execute("SELECT * FROM products").fetchall()
+    return jsonify([dict(zip(("id", "name", "price", "category", "tags"), r)) for r in rows])
 
 
 @app.post("/api/chat")
@@ -166,7 +225,9 @@ def cart():
     data = request.get_json(silent=True) or {}
     row = db().execute("SELECT category FROM products WHERE id=?", (data.get("id"),)).fetchone()
     if row:
-        history.setdefault(str(data.get("session", "")), []).append(row[0])
+        sid = str(data.get("session", ""))
+        history.setdefault(sid, []).append(row[0])
+        carts.setdefault(sid, []).append(data.get("id"))
     return jsonify(ok=bool(row))
 
 
@@ -197,4 +258,4 @@ ADMIN_PAGE = """<!doctype html><title>Admin</title>
 
 setup()
 if __name__ == "__main__":
-        app.run(host="0.0.0.0", port=5000)
+    app.run(host="0.0.0.0", port=5000)
