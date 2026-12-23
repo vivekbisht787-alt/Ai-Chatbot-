@@ -1,3 +1,4 @@
+"""AI chatbot for eCommerce. Run: python app.py"""
 import re
 import sqlite3
 from difflib import get_close_matches
@@ -39,6 +40,22 @@ PRODUCTS = [
     (22, "Travel Umbrella", 16, "accessories", "rain monsoon"),
     (23, "Coffee Mug", 11, "accessories", "cup tea"),
     (24, "Notebook Set", 10, "accessories", "diary stationery study"),
+    (25, "Electric Kettle", 32, "home", "kitchen appliance"),
+    (26, "Frying Pan", 27, "home", "kitchen cooking"),
+    (27, "Table Clock", 17, "home", "decor time"),
+    (28, "Cushion Set", 23, "home", "decor sofa"),
+    (29, "Scented Candle", 13, "home", "decor fragrance"),
+    (30, "Bed Sheet", 36, "home", "bedroom linen"),
+    (31, "Cricket Bat", 40, "sports", "outdoor game"),
+    (32, "Football", 21, "sports", "outdoor soccer"),
+    (33, "Badminton Racket", 25, "sports", "outdoor shuttle"),
+    (34, "Dumbbell Set", 55, "sports", "weights gym"),
+    (35, "Skipping Rope", 7, "sports", "exercise gym"),
+    (36, "HD Webcam", 39, "electronics", "camera computer"),
+    (37, "Gaming Headset", 55, "electronics", "audio gaming"),
+    (38, "Formal Shirt", 33, "apparel", "office clothes"),
+    (39, "Canvas Sneakers", 44, "apparel", "footwear casual"),
+    (40, "Sling Bag", 29, "accessories", "travel purse"),
 ]
 FAQS = [
     ("return refund exchange", "Return unused items within 30 days for a full refund."),
@@ -133,6 +150,8 @@ def respond(original, sid):
     scores = {r[0]: len(words & stems(r[1] + " " + r[4])) for r in rows}
     top = max(scores.values(), default=0)
     named = [r for r in rows if top and scores[r[0]] == top]  # best matches only
+    if category:
+        named = [r for r in named if r[3] == category]
     price_sort = re.search(r"cheap|budget|low price|expensive|costl", text)
     show_all = re.search(r"all products|show products|show catalog", text)
     faq = next((a for k, a in db().execute("SELECT keywords, answer FROM faqs") if words & stems(k)), None)
