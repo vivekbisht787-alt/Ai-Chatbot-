@@ -1,0 +1,4 @@
+flask
+gunicorn
+nltk
+scikit-learn
